@@ -1,0 +1,4 @@
+b5afa74d34ff2786aec41127363f539b036eef20192ee002555a9cdc53713665  cudy/0001-mtd-ubi-add-configurable-rootdev.patch
+fd6e5d9b8b5733abdb312f461d34c22b9e121e9f76a7c6c61b9bcd682c95246a  cudy/TR3600v1_dts/R126.dts
+df7c7e4cb3e7eb7d9e39327f8317c04162c1f5801cfecfaece371defb88ff40b  local/0001-mediatek-add-cudy-tr3600-v1-support.patch
+c052e5e003dbe307d71f3e19a8e876792b9fb950790031acd2d08ff3e75b832b  local/0002-mediatek-fix-cudy-tr3600-v1-fan-led-mac.patch

@@ -1,0 +1,148 @@
+Subject: [PATCH] mediatek: restore TR3600 community fan, LED and MAC fixes
+
+Adapt hyqhyq3/openwrt-cudy-tr3600 cudy-tr3600-v1-fixes.patch from
+commit a9aa917c3a3fe3a2fb88572b77aea4f48a635549 to the official R126 board.
+Original patch URL
+https://raw.githubusercontent.com/hyqhyq3/openwrt-cudy-tr3600/a9aa917c3a3fe3a2fb88572b77aea4f48a635549/cudy-tr3600-v1-fixes.patch
+Original patch SHA-256
+18d2461f08163630522ed6a4b6ad25411388bcf2796033925f57ff2fdbb0e102
+
+R126 already selects PWM0 with GPIO6 fan power. Keep its OpenWrt two-cell
+PWM binding and apply the community five cooling levels, thermal trips,
+red/white status LEDs and wireless MAC offsets. Replace inherited fan
+maps and their trips so they cannot compete with the community policy.
+CPU throttling and emergency thermal trips continue to use the SoC defaults.
+
+diff --git a/target/linux/mediatek/dts/R126.dts b/target/linux/mediatek/dts/R126.dts
+--- a/target/linux/mediatek/dts/R126.dts
++++ b/target/linux/mediatek/dts/R126.dts
+@@ -20,7 +20,7 @@
+ 		label-mac-device = &gmac1;
+ 		led-boot = &status_red;
+ 		led-failsafe = &status_red;
+-		led-running = &status_blue;
++		led-running = &status_white;
+ 		led-upgrade = &status_red;
+ 		serial0 = &uart0;
+ 	};
+@@ -35,13 +35,15 @@
+ 	gpio-leds {
+ 		compatible = "gpio-leds";
+ 
+-		status_blue: blue {
+-			label = "oem:green:blue";
++		status_white: led-0 {
++			color = <LED_COLOR_ID_WHITE>;
++			function = LED_FUNCTION_STATUS;
+ 			gpios = <&pio 48 GPIO_ACTIVE_LOW>;
+ 		};
+ 
+-		status_red: red {
+-			label = "oem:green:red";
++		status_red: led-1 {
++			color = <LED_COLOR_ID_RED>;
++			function = LED_FUNCTION_STATUS;
+ 			gpios = <&pio 46 GPIO_ACTIVE_LOW>;
+ 		};
+ 	};
+@@ -226,13 +228,14 @@
+ 
+ 			band@0 {
+ 				reg = <0>;
+-				nvmem-cells = <&macaddr_bdinfo_de00 3>;
++				/* Vendor layout shares the LAN/base address on 2.4 GHz. */
++				nvmem-cells = <&macaddr_bdinfo_de00 0>;
+ 				nvmem-cell-names = "mac-address";
+ 			};
+ 
+ 			band@1 {
+ 				reg = <1>;
+-				nvmem-cells = <&macaddr_bdinfo_de00 2>;
++				nvmem-cells = <&macaddr_bdinfo_de00 16>;
+ 				nvmem-cell-names = "mac-address";
+ 			};
+ 		};
+@@ -247,27 +250,69 @@
+ 
+ &fan {
+ 	fan-supply = <&fan_supply>;
+-	cooling-levels = <0 128 255>;
++	cooling-levels = <0 64 128 192 255>;
+ 	pwms = <&pwm 0 50000>;
+ 	status = "okay";
+ };
+ 
+-&cpu_trip_active_low {
+-	type = "passive";
+-};
+-
+ &cpu_thermal {
++	trips {
++		/delete-node/ active-low;
++		/delete-node/ active-med;
++		/delete-node/ active-high;
++
++		cpu_trip_fan_low: fan-low {
++			temperature = <65000>;
++			hysteresis = <5000>;
++			type = "active";
++		};
++
++		cpu_trip_fan_med: fan-med {
++			temperature = <72000>;
++			hysteresis = <5000>;
++			type = "active";
++		};
++
++		cpu_trip_fan_high: fan-high {
++			temperature = <80000>;
++			hysteresis = <5000>;
++			type = "active";
++		};
++
++		cpu_trip_fan_max: fan-max {
++			temperature = <88000>;
++			hysteresis = <5000>;
++			type = "active";
++		};
++	};
++
+ 	cooling-maps {
+-		cpu-active-high {
++		/delete-node/ cpu-active-high;
++		/delete-node/ cpu-active-low;
++		/delete-node/ cpu-passive;
++
++		map0 {
++			trip = <&cpu_trip_fan_low>;
++			cooling-device = <&fan 1 1>;
++			contribution = <1024>;
++		};
++
++		map1 {
++			trip = <&cpu_trip_fan_med>;
+ 			cooling-device = <&fan 2 2>;
+-		};
+-
+-		cpu-active-low {
+-			cooling-device = <&fan 1 1>;
+-		};
+-
+-		cpu-passive {
+-			cooling-device = <&fan 0 0>;
++			contribution = <1024>;
++		};
++
++		map2 {
++			trip = <&cpu_trip_fan_high>;
++			cooling-device = <&fan 3 3>;
++			contribution = <1024>;
++		};
++
++		map3 {
++			trip = <&cpu_trip_fan_max>;
++			cooling-device = <&fan 4 4>;
++			contribution = <1024>;
+ 		};
+ 	};
+ };

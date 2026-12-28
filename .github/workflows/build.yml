@@ -1,0 +1,203 @@
+name: Build Cudy TR3600 v1
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/build.yml
+      - configs/**
+      - patches/**
+      - scripts/**
+  workflow_dispatch:
+    inputs:
+      ssh_debug:
+        description: SSH breakpoint
+        type: choice
+        options: ['off', before-build, on-failure, both]
+        default: 'off'
+      jobs:
+        description: Parallel make jobs (0 uses available CPUs)
+        type: number
+        default: 0
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tr3600-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SSH_DEBUG: ${{ inputs.ssh_debug || 'off' }}
+  BUILD_JOBS: ${{ inputs.jobs || '0' }}
+  CCACHE_DIR: ${{ github.workspace }}/openwrt/.ccache
+  CCACHE_MAXSIZE: 1536M
+  CCACHE_COMPILERCHECK: content
+  SOURCE_CACHE: tr3600-v1-ubuntu24-x64
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out firmware configuration
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Prepare Ubuntu build host
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          if (( $(df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 {print $4}') < 25 * 1024 * 1024 )); then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang flex bison gawk gcc-multilib g++-multilib ccache \
+            gettext git libncurses-dev libssl-dev python3 python3-setuptools \
+            python3-pyelftools python3-yaml rsync swig unzip zlib1g-dev file wget \
+            curl libelf-dev time pkgconf xxd zstd
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Prepare locked OpenWrt source, device patches and feeds
+        run: scripts/build.sh prepare
+
+      - name: Restore source downloads
+        id: downloads
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        continue-on-error: true
+        with:
+          path: openwrt/dl
+          key: ${{ env.SOURCE_CACHE }}-dl-${{ hashFiles('configs/**', 'patches/**', 'scripts/build.sh') }}
+          restore-keys: ${{ env.SOURCE_CACHE }}-dl-
+
+      - name: Restore compiler cache
+        id: ccache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        continue-on-error: true
+        with:
+          path: openwrt/.ccache
+          key: ${{ env.SOURCE_CACHE }}-ccache-${{ hashFiles('configs/sources.env') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ env.SOURCE_CACHE }}-ccache-${{ hashFiles('configs/sources.env') }}-
+
+      - name: Pause for SSH before build
+        if: ${{ env.SSH_DEBUG == 'before-build' || env.SSH_DEBUG == 'both' }}
+        uses: owenthereal/action-upterm@6c2d60e09009f59cb4c45c88767c78701f14d121 # v2.8.1
+        with:
+          limit-access-to-actor: true
+          wait-timeout-minutes: 15
+          upterm-version: v0.41.1
+
+      - name: Record final configuration and toolchain fingerprint
+        id: fingerprint
+        env:
+          RECIPE_HASH: ${{ hashFiles('.github/workflows/build.yml', 'configs/sources.env', 'patches/**', 'scripts/build.sh') }}
+        run: |
+          if [[ "$SSH_DEBUG" == before-build || "$SSH_DEBUG" == both ]]; then
+            scripts/build.sh configure
+          fi
+          {
+            printf '%s\n' "$RECIPE_HASH" "${ImageOS:-ubuntu24}" "${ImageVersion:-unknown}" "$GITHUB_WORKSPACE"
+            gcc -dumpfullversion
+            dpkg-query -W libc6 libstdc++6
+            sha256sum output/build.config output/source.diff output/revisions.txt
+          } > output/toolchain-inputs.txt
+          fingerprint=$(sha256sum output/toolchain-inputs.txt | cut -d ' ' -f 1)
+          printf 'toolchain=%s-toolchain-%s\n' "$SOURCE_CACHE" "$fingerprint" >> "$GITHUB_OUTPUT"
+
+      - name: Download build inputs
+        run: scripts/build.sh download
+
+      - name: Save available source downloads
+        if: ${{ env.SSH_DEBUG == 'off' && steps.downloads.outcome == 'success' && steps.downloads.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        continue-on-error: true
+        timeout-minutes: 10
+        with:
+          path: openwrt/dl
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
+
+      - name: Restore exact toolchain checkpoint
+        id: toolchain
+        if: ${{ env.SSH_DEBUG == 'off' || env.SSH_DEBUG == 'on-failure' }}
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        continue-on-error: true
+        with:
+          key: ${{ steps.fingerprint.outputs.toolchain }}
+          path: |
+            openwrt/build_dir/host
+            openwrt/build_dir/toolchain-*
+            openwrt/staging_dir/host
+            openwrt/staging_dir/toolchain-*
+
+      - name: Build or refresh host tools and cross-toolchain
+        run: scripts/build.sh toolchain
+
+      - name: Save toolchain checkpoint
+        if: ${{ env.SSH_DEBUG == 'off' && steps.toolchain.outcome == 'success' && steps.toolchain.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          key: ${{ steps.fingerprint.outputs.toolchain }}
+          path: |
+            openwrt/build_dir/host
+            openwrt/build_dir/toolchain-*
+            openwrt/staging_dir/host
+            openwrt/staging_dir/toolchain-*
+
+      - name: Compile OpenWrt firmware
+        run: scripts/build.sh compile
+
+      - name: Validate and collect firmware
+        run: scripts/build.sh collect
+
+      - name: Upload verified images and checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tr3600-v1-firmware-${{ github.run_number }}-${{ github.run_attempt }}
+          path: output/firmware/
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Pause for SSH after failure
+        if: ${{ failure() && (env.SSH_DEBUG == 'on-failure' || env.SSH_DEBUG == 'both') }}
+        uses: owenthereal/action-upterm@6c2d60e09009f59cb4c45c88767c78701f14d121 # v2.8.1
+        with:
+          limit-access-to-actor: true
+          wait-timeout-minutes: 15
+          upterm-version: v0.41.1
+
+      - name: Record disk usage and cache statistics
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p output/logs
+          df -h "$GITHUB_WORKSPACE" | tee output/logs/disk.log
+          if command -v ccache >/dev/null; then
+            ccache --show-stats | tee output/logs/ccache.log
+          fi
+
+      - name: Upload build inputs and diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tr3600-v1-build-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            output/
+            openwrt/logs/
+            !output/firmware/**
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Save compiler cache
+        if: ${{ env.SSH_DEBUG == 'off' && steps.ccache.outcome == 'success' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        continue-on-error: true
+        timeout-minutes: 10
+        with:
+          path: openwrt/.ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
