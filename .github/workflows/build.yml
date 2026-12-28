@@ -91,22 +91,58 @@ jobs:
           wait-timeout-minutes: 15
           upterm-version: v0.41.1
 
-      - name: Record final configuration and toolchain fingerprint
+      - name: Record host tools and cross-toolchain fingerprints
         id: fingerprint
-        env:
-          RECIPE_HASH: ${{ hashFiles('.github/workflows/build.yml', 'configs/sources.env', 'patches/**', 'scripts/build.sh') }}
         run: |
           if [[ "$SSH_DEBUG" == before-build || "$SSH_DEBUG" == both ]]; then
             scripts/build.sh configure
           fi
+
+          # These inputs affect both caches. The cross-toolchain uses the host tools.
           {
-            printf '%s\n' "$RECIPE_HASH" "${ImageOS:-ubuntu24}" "${ImageVersion:-unknown}" "$GITHUB_WORKSPACE"
+            printf '%s\n' "${ImageOS:-ubuntu24}" "${ImageVersion:-unknown}" "$GITHUB_WORKSPACE"
             gcc -dumpfullversion
             dpkg-query -W libc6 libstdc++6
-            sha256sum output/build.config output/source.diff output/revisions.txt
-          } > output/toolchain-inputs.txt
-          fingerprint=$(sha256sum output/toolchain-inputs.txt | cut -d ' ' -f 1)
-          printf 'toolchain=%s-toolchain-%s\n' "$SOURCE_CACHE" "$fingerprint" >> "$GITHUB_OUTPUT"
+            git -C openwrt rev-parse HEAD
+            git -C openwrt diff --no-ext-diff --no-textconv --binary HEAD -- \
+              Makefile rules.mk include scripts tools | sha256sum
+          } > output/host-tools-inputs.txt
+          cp output/host-tools-inputs.txt output/toolchain-inputs.txt
+
+          (
+            cd openwrt || exit
+            # Keep only effective settings referenced by the selected build recipes.
+            config_inputs() {
+              grep -rhoE --include=Makefile --include='*.mk' 'CONFIG_[[:alnum:]_-]+' "$@" |
+                awk -F= 'FILENAME == "-" { watched[$1] = 1; next } $1 in watched' - .config |
+                LC_ALL=C sort
+            }
+            host_recipes=(rules.mk include/host-build.mk include/cmake.mk include/meson.mk include/autotools.mk)
+            config_inputs "${host_recipes[@]}" tools >> ../output/host-tools-inputs.txt
+            {
+              git diff --no-ext-diff --no-textconv --binary HEAD -- \
+                toolchain target/linux/generic target/linux/mediatek/Makefile \
+                target/linux/mediatek/filogic/target.mk | sha256sum
+              config_inputs "${host_recipes[@]}" toolchain include/hardening.mk \
+                include/kernel.mk include/kernel-version.mk
+            } >> ../output/toolchain-inputs.txt
+          )
+
+          host_tools=$(sha256sum output/host-tools-inputs.txt | cut -d ' ' -f 1)
+          toolchain=$(sha256sum output/toolchain-inputs.txt | cut -d ' ' -f 1)
+          printf 'host_tools=%s-host-tools-v1-%s\n' "$SOURCE_CACHE" "$host_tools" >> "$GITHUB_OUTPUT"
+          printf 'toolchain=%s-toolchain-v2-%s\n' "$SOURCE_CACHE" "$toolchain" >> "$GITHUB_OUTPUT"
+
+      - name: Restore host tools checkpoint
+        id: host_tools
+        if: ${{ env.SSH_DEBUG == 'off' || env.SSH_DEBUG == 'on-failure' }}
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        continue-on-error: true
+        with:
+          key: ${{ steps.fingerprint.outputs.host_tools }}
+          path: |
+            openwrt/build_dir/host
+            openwrt/staging_dir/host
 
       - name: Download build inputs
         run: scripts/build.sh download
@@ -120,7 +156,7 @@ jobs:
           path: openwrt/dl
           key: ${{ steps.downloads.outputs.cache-primary-key }}
 
-      - name: Restore exact toolchain checkpoint
+      - name: Restore cross-toolchain checkpoint
         id: toolchain
         if: ${{ env.SSH_DEBUG == 'off' || env.SSH_DEBUG == 'on-failure' }}
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -128,15 +164,43 @@ jobs:
         with:
           key: ${{ steps.fingerprint.outputs.toolchain }}
           path: |
-            openwrt/build_dir/host
             openwrt/build_dir/toolchain-*
-            openwrt/staging_dir/host
             openwrt/staging_dir/toolchain-*
 
-      - name: Build or refresh host tools and cross-toolchain
+      - name: Preserve incremental checks for restored checkpoints
+        if: ${{ steps.host_tools.outputs.cache-hit == 'true' || steps.toolchain.outputs.cache-hit == 'true' }}
+        env:
+          HOST_TOOLS_CACHE_HIT: ${{ steps.host_tools.outputs.cache-hit }}
+          TOOLCHAIN_CACHE_HIT: ${{ steps.toolchain.outputs.cache-hit }}
+        run: |
+          # A fresh checkout makes unchanged recipes look newer than restored build stamps.
+          export TZ=UTC
+          source_timestamp=$(git -C openwrt show -s --date=format-local:%Y%m%d%H%M.%S --format=%cd HEAD)
+          if [[ "$HOST_TOOLS_CACHE_HIT" == true ]]; then
+            find openwrt/tools -type f -exec touch -t "$source_timestamp" {} +
+          fi
+          if [[ "$TOOLCHAIN_CACHE_HIT" == true ]]; then
+            find openwrt/toolchain -type f -exec touch -t "$source_timestamp" {} +
+          fi
+
+      - name: Build or refresh host tools
+        run: scripts/build.sh tools
+
+      - name: Save host tools checkpoint
+        if: ${{ env.SSH_DEBUG == 'off' && steps.host_tools.outcome == 'success' && steps.host_tools.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          key: ${{ steps.fingerprint.outputs.host_tools }}
+          path: |
+            openwrt/build_dir/host
+            openwrt/staging_dir/host
+
+      - name: Build or refresh cross-toolchain
         run: scripts/build.sh toolchain
 
-      - name: Save toolchain checkpoint
+      - name: Save cross-toolchain checkpoint
         if: ${{ env.SSH_DEBUG == 'off' && steps.toolchain.outcome == 'success' && steps.toolchain.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         continue-on-error: true
@@ -144,9 +208,7 @@ jobs:
         with:
           key: ${{ steps.fingerprint.outputs.toolchain }}
           path: |
-            openwrt/build_dir/host
             openwrt/build_dir/toolchain-*
-            openwrt/staging_dir/host
             openwrt/staging_dir/toolchain-*
 
       - name: Compile OpenWrt firmware

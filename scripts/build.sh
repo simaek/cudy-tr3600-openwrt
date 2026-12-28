@@ -107,6 +107,7 @@ case "${1:-}" in
     prepare)   prepare 2>&1 | tee "$logs_dir/prepare.log" ;;
     configure) configure 2>&1 | tee "$logs_dir/configure.log" ;;
     download)  run_make download download 2>&1 | tee "$logs_dir/download.log" ;;
+    tools)     run_make tools tools/install 2>&1 | tee "$logs_dir/tools.log" ;;
     toolchain) run_make toolchain toolchain/install 2>&1 | tee "$logs_dir/toolchain.log" ;;
     compile)   run_make firmware BUILD_LOG=1 2>&1 | tee "$logs_dir/build.log" ;;
     collect)
@@ -114,5 +115,5 @@ case "${1:-}" in
         export OPENWRT_APK_KEY OPENWRT_APK_KEY_SHA256
         python3 scripts/collect.py "$source_dir" "$output_dir" "${OPENWRT_TAG#v}"
         ;;
-    *)         fail 'Usage: scripts/build.sh {prepare|configure|download|toolchain|compile|collect}' ;;
+    *)         fail 'Usage: scripts/build.sh {prepare|configure|download|tools|toolchain|compile|collect}' ;;
 esac
