@@ -48,6 +48,7 @@ prepare() {
 
     cd "$source_dir"
     printf 'OpenWrt %s %s\n' "$OPENWRT_TAG" "$OPENWRT_COMMIT" > "$output_dir/revisions.txt"
+    printf '%s  feeds.conf.default\n' "$OPENWRT_FEEDS_SHA256" | sha256sum -c -
     cp feeds.conf.default "$output_dir/feeds.conf"
     ./scripts/feeds update -a
     while read -r type name url; do
@@ -60,12 +61,26 @@ prepare() {
     ./scripts/feeds install -a
     cp "$project_dir/configs/tr3600.config" .config
     configure
+    while IFS= read -r setting; do
+        case "$setting" in
+            CONFIG_*=*|'# CONFIG_'*' is not set')
+                grep -Fxq "$setting" .config || fail "Release configuration did not retain: $setting"
+                ;;
+        esac
+    done < "$project_dir/configs/tr3600.config"
 }
 
 configure() {
     cd "$source_dir"
     make defconfig
-    for setting in         CONFIG_TARGET_mediatek CONFIG_TARGET_mediatek_filogic         CONFIG_TARGET_mediatek_filogic_DEVICE_cudy_tr3600-v1         CONFIG_TARGET_ROOTFS_INITRAMFS CONFIG_TARGET_ROOTFS_SQUASHFS         CONFIG_JSON_OVERVIEW_IMAGE_INFO; do
+    local device=CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cudy_tr3600-v1
+    [[ "$(grep -E '^CONFIG_TARGET_DEVICE_.*=y$' .config)" == "$device=y" ]] ||
+        fail 'Only the TR3600 v1 device profile must be selected.'
+    local setting
+    for setting in CONFIG_TARGET_mediatek CONFIG_TARGET_mediatek_filogic \
+        CONFIG_TARGET_MULTI_PROFILE CONFIG_TARGET_PER_DEVICE_ROOTFS \
+        CONFIG_TARGET_ROOTFS_INITRAMFS CONFIG_TARGET_ROOTFS_SQUASHFS \
+        CONFIG_JSON_OVERVIEW_IMAGE_INFO; do
         grep -Fxq "$setting=y" .config || fail "$setting=y is required to build and validate both TR3600 v1 images."
     done
     cp .config "$output_dir/build.config"
@@ -93,6 +108,10 @@ case "${1:-}" in
     download)  run_make download download 2>&1 | tee "$logs_dir/download.log" ;;
     toolchain) run_make toolchain toolchain/install 2>&1 | tee "$logs_dir/toolchain.log" ;;
     compile)   run_make firmware BUILD_LOG=1 2>&1 | tee "$logs_dir/build.log" ;;
-    collect)   python3 scripts/collect.py "$source_dir" "$output_dir" "${OPENWRT_TAG#v}" ;;
+    collect)
+        export OPENWRT_KERNEL_ABI OPENWRT_RELEASE_SHA256 OPENWRT_APK_REPOSITORIES_SHA256
+        export OPENWRT_APK_KEY OPENWRT_APK_KEY_SHA256
+        python3 scripts/collect.py "$source_dir" "$output_dir" "${OPENWRT_TAG#v}"
+        ;;
     *)         fail 'Usage: scripts/build.sh {prepare|configure|download|toolchain|compile|collect}' ;;
 esac
