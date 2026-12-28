@@ -33,6 +33,7 @@ apply_patches() {
     git -C "$source_dir" add -- target/linux/mediatek/dts/R126.dts
     git -C "$source_dir" apply --index "$patches_dir/local/0001-mediatek-add-cudy-tr3600-v1-support.patch"
     git -C "$source_dir" apply --index "$patches_dir/local/0002-mediatek-fix-cudy-tr3600-v1-fan-led-mac.patch"
+    git -C "$source_dir" apply --index "$patches_dir/local/0003-tools-fix-liblzo-ccache-dependency.patch"
 }
 
 prepare() {

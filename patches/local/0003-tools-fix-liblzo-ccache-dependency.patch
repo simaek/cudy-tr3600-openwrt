@@ -1,0 +1,19 @@
+Subject: [PATCH] tools: build ccache before liblzo when enabled
+
+The SDK pulls liblzo in through lzop even when liblzo is outside
+tools-y. This bypasses the loop that adds the ccache dependency.
+Declare the dependency directly so CMake can use the staged ccache
+launcher during a parallel build.
+
+diff --git a/tools/Makefile b/tools/Makefile
+--- a/tools/Makefile
++++ b/tools/Makefile
+@@ -110,7 +110,7 @@
+ $(curdir)/gengetopt/compile := $(curdir)/libtool/compile
+ $(curdir)/gmp/compile := $(curdir)/libtool/compile
+ $(curdir)/isl/compile := $(curdir)/gmp/compile
+-$(curdir)/liblzo/compile := $(curdir)/cmake/compile
++$(curdir)/liblzo/compile := $(curdir)/cmake/compile $(if $(CONFIG_CCACHE),$(curdir)/ccache/compile)
+ $(curdir)/libressl/compile := $(curdir)/pkgconf/compile
+ $(curdir)/libtool/compile := $(curdir)/automake/compile $(curdir)/gnulib/compile $(curdir)/missing-macros/compile
+ $(curdir)/lz4/compile := $(curdir)/meson/compile
