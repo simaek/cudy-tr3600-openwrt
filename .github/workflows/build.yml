@@ -71,7 +71,7 @@ jobs:
         continue-on-error: true
         with:
           path: openwrt/dl
-          key: ${{ env.SOURCE_CACHE }}-dl-${{ hashFiles('configs/**', 'patches/**', 'scripts/build.sh') }}
+          key: ${{ env.SOURCE_CACHE }}-dl-${{ hashFiles('configs/**', 'patches/**', 'scripts/build.sh', 'scripts/download.sh', 'scripts/prepare.sh') }}
           restore-keys: ${{ env.SOURCE_CACHE }}-dl-
 
       - name: Restore compiler cache
@@ -234,10 +234,13 @@ jobs:
           wait-timeout-minutes: 15
           upterm-version: v0.41.1
 
-      - name: Record disk usage and cache statistics
+      - name: Collect build diagnostics
         if: ${{ !cancelled() }}
         run: |
           mkdir -p output/logs
+          if [[ -f configs/sources.env ]]; then
+            cp configs/sources.env output/sources.env
+          fi
           df -h "$GITHUB_WORKSPACE" | tee output/logs/disk.log
           if command -v ccache >/dev/null; then
             ccache --show-stats | tee output/logs/ccache.log

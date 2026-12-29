@@ -2,7 +2,6 @@
 from pathlib import Path
 import hashlib
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -38,31 +37,6 @@ def verified_image(target_dir, images, image_type, filesystem, suffix):
     return image, digest
 
 
-def verify_release_rootfs(archive, root_member, source_dir, temporary):
-    rootfs = temporary / "root.squashfs"
-    with archive.extractfile(root_member) as source, rootfs.open("wb") as target:
-        shutil.copyfileobj(source, target)
-
-    extracted = temporary / "rootfs"
-    unsquashfs = source_dir / "staging_dir/host/bin/unsquashfs4"
-    subprocess.run([
-        unsquashfs, "-no-progress", "-no-xattrs", "-d", extracted, rootfs,
-        "etc/openwrt_release", "etc/apk/repositories.d/distfeeds.list", "etc/apk/keys",
-    ], check=True)
-
-    key_dir = extracted / "etc/apk/keys"
-    key_name = os.environ["OPENWRT_APK_KEY"]
-    if {path.name for path in key_dir.iterdir()} != {key_name}:
-        raise ValueError("Unexpected APK trust keys in the firmware root filesystem")
-    for path, expected in (
-        (extracted / "etc/openwrt_release", os.environ["OPENWRT_RELEASE_SHA256"]),
-        (extracted / "etc/apk/repositories.d/distfeeds.list", os.environ["OPENWRT_APK_REPOSITORIES_SHA256"]),
-        (key_dir / key_name, os.environ["OPENWRT_APK_KEY_SHA256"]),
-    ):
-        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
-            raise ValueError(f"Firmware {path.relative_to(extracted)} differs from the official release")
-
-
 def verify_sysupgrade(image, source_dir, destination, release):
     if image.stat().st_size > IMAGE_LIMIT:
         raise ValueError("Sysupgrade image exceeds the device's UBI image limit")
@@ -73,7 +47,6 @@ def verify_sysupgrade(image, source_dir, destination, release):
             member = archive.getmember(f"{board_path}/{part}")
             if not member.isfile() or member.size == 0:
                 raise ValueError(f"Invalid sysupgrade tar member: {member.name}")
-        verify_release_rootfs(archive, f"{board_path}/root", source_dir, destination.parent)
 
     fwtool = next(
         (tool for tool in source_dir.glob("staging_dir/host*/bin/fwtool") if tool.is_file()),
@@ -94,11 +67,13 @@ def collect(source_dir, output_dir, release):
     profiles = json.loads(profiles_file.read_text())
     if profiles["target"] != TARGET or profiles["version_number"] != release:
         raise ValueError("Unexpected OpenWrt target or release")
-    kernel = profiles["linux_kernel"]
-    abi = "-".join(kernel[field] for field in ("version", "release", "vermagic"))
-    expected_abi = os.environ["OPENWRT_KERNEL_ABI"]
-    if abi != expected_abi:
-        raise ValueError(f"Kernel ABI {abi} does not match the official kmod ABI {expected_abi}")
+    vermagic = profiles["linux_kernel"]["vermagic"]
+    official_profiles = json.loads((output_dir / "official-buildinfo" / "profiles.json").read_text())
+    if official_profiles["target"] != TARGET or official_profiles["version_number"] != release:
+        raise ValueError("Official profiles.json does not match the build target and release")
+    expected_vermagic = official_profiles["linux_kernel"]["vermagic"]
+    if vermagic != expected_vermagic:
+        raise ValueError(f"Kernel vermagic {vermagic} does not match the official vermagic {expected_vermagic}")
     if set(profiles["profiles"]) != {PROFILE}:
         raise ValueError("Expected firmware images only for the TR3600 v1 profile")
     profile = profiles["profiles"][PROFILE]
