@@ -1,0 +1,22 @@
+Let OpenWrt's default_postinst run and remove the UCI defaults script.
+
+diff --git a/packages/luci-theme-maofan/Makefile b/packages/luci-theme-maofan/Makefile
+--- a/packages/luci-theme-maofan/Makefile
++++ b/packages/luci-theme-maofan/Makefile
+@@ -1,7 +1,7 @@
+ include $(TOPDIR)/rules.mk
+ PKG_NAME:=luci-theme-maofan
+ PKG_VERSION:=1.3.4
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ PKG_LICENSE:=Apache-2.0
+ PKGARCH:=all
+ include $(INCLUDE_DIR)/package.mk
+@@ -27,7 +27,6 @@
+ define Package/luci-theme-maofan/postinst
+ #!/bin/sh
+ [ -n "$$IPKG_INSTROOT" ] && exit 0
+-/etc/uci-defaults/30-luci-theme-maofan
+ rm -f /tmp/luci-indexcache.*
+ /etc/init.d/rpcd reload >/dev/null 2>&1 || true
+ exit 0

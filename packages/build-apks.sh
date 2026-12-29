@@ -34,6 +34,17 @@ EOF
 packages=()
 targets=()
 for feed in "${package_feeds[@]}"; do
+    feed_patches=("$package_dir/patches/$feed/"*.patch)
+    if (( ${#feed_patches[@]} > 0 )); then
+        feed_repo=$(git -C "feeds/$feed" rev-parse --show-toplevel)
+        for feed_patch in "${feed_patches[@]}"; do
+            if ! git -C "$feed_repo" apply --reverse --check "$feed_patch" 2>/dev/null; then
+                git -C "$feed_repo" apply "$feed_patch"
+            fi
+        done
+        ./scripts/feeds update -i "$feed"
+    fi
+
     index="feeds/$feed.index"
     [[ -s "$index" ]] || fail "Missing package index for feed '$feed'."
     package_names=$(awk '$1 == "Package:" {print $2}' "$index" | sort -u)
