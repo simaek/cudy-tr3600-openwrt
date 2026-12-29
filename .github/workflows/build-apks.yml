@@ -85,7 +85,23 @@ jobs:
       - name: Build configured package feeds
         run: bash packages/build-apks.sh "$RUNNER_TEMP/openwrt-sdk" "$RUNNER_TEMP/openwrt-apks"
 
-      - name: Upload APKs and checksums
+      - name: Sign APKs and generate repository index
+        env:
+          APK_SIGNING_PRIVATE_KEY: ${{ secrets.APK_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$APK_SIGNING_PRIVATE_KEY" ]]; then
+            echo "::error::Set the APK_SIGNING_PRIVATE_KEY repository secret."
+            exit 1
+          fi
+          key_path=$(mktemp "$RUNNER_TEMP/apk-signing.XXXXXXXX")
+          trap 'rm -f -- "$key_path"' EXIT
+          printf '%s\n' "$APK_SIGNING_PRIVATE_KEY" > "$key_path"
+          unset APK_SIGNING_PRIVATE_KEY
+          bash packages/sign-apks.sh \
+            "$RUNNER_TEMP/openwrt-sdk/staging_dir/host/bin/apk" \
+            "$RUNNER_TEMP/openwrt-apks" "$key_path"
+
+      - name: Upload signed APK repository
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openwrt-${{ steps.sdk.outputs.release }}-mediatek-filogic-apks-${{ github.run_number }}-${{ github.run_attempt }}
