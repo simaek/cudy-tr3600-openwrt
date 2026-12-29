@@ -63,7 +63,16 @@ jobs:
           df -h "$GITHUB_WORKSPACE"
 
       - name: Prepare locked OpenWrt source, device patches and feeds
-        run: scripts/build.sh prepare
+        id: prepare
+        run: |
+          scripts/build.sh prepare
+          source configs/sources.env
+          source_commit=$(git -C openwrt rev-parse HEAD)
+          release_version=${OPENWRT_TAG#v}
+          {
+            printf 'source_commit=%s\n' "$source_commit"
+            printf 'release_series=%s\n' "${release_version%.*}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Restore source downloads
         id: downloads
@@ -80,8 +89,12 @@ jobs:
         continue-on-error: true
         with:
           path: openwrt/.ccache
-          key: ${{ env.SOURCE_CACHE }}-ccache-${{ hashFiles('configs/sources.env') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ${{ env.SOURCE_CACHE }}-ccache-${{ hashFiles('configs/sources.env') }}-
+          key: ${{ env.SOURCE_CACHE }}-ccache-v2-${{ steps.prepare.outputs.release_series }}-${{ steps.prepare.outputs.source_commit }}-${{ github.run_id }}-${{ github.run_attempt }}
+          # The legacy prefix hashes sources.env, including the same pinned source commit.
+          restore-keys: |
+            ${{ env.SOURCE_CACHE }}-ccache-v2-${{ steps.prepare.outputs.release_series }}-${{ steps.prepare.outputs.source_commit }}-
+            ${{ env.SOURCE_CACHE }}-ccache-${{ hashFiles('configs/sources.env') }}-
+            ${{ env.SOURCE_CACHE }}-ccache-v2-${{ steps.prepare.outputs.release_series }}-
 
       - name: Pause for SSH before build
         if: ${{ env.SSH_DEBUG == 'before-build' || env.SSH_DEBUG == 'both' }}
