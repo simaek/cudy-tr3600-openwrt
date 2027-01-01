@@ -6,7 +6,7 @@
 
 - 固件沿用 OpenWrt 25.12.7 官方 `mediatek/filogic` 的配置基线（`config.buildinfo`），补齐 TR3600 v1 设备支持，并应用社区的风扇、LED 和无线 MAC 修复。
 - 默认 LAN `192.168.1.1`，无密码，无线默认关闭。
-- 编译 ManFan 主题，适配 OpenWrt APK 包管理器，可单独安装。
+- 独立构建 Maofan 主题和仪表盘的 APK，可按需安装。
 
 ## 构建
 
@@ -28,11 +28,11 @@ Cudy 官方 R126 设备树和 UBI 补丁随仓库保存，本地补丁将 R126 �
 
 在 GitHub 的 **Actions → Build OpenWrt APKs → Run workflow** 手动运行。向 `main` 推送 APK 工作流、`configs/sources.env` 或 `packages/` 下的改动也会触发构建。
 
-工作流按 [版本配置](configs/sources.env) 下载并校验对应版本的官方 `mediatek/filogic` SDK，目前为 OpenWrt 25.12.7。`packages/build-apks.sh` 根据 [软件源配置](packages/feeds.conf) 构建 APK，应用 `packages/patches/` 中的对应补丁。目前构建 Maofan 软件源中的软件包。
+APK 的构建目标为 OpenWrt 25.12.7 的 `mediatek/filogic`（ARM64）。工作流按 [版本配置](configs/sources.env) 下载并校验对应的官方 SDK。`packages/build-apks.sh` 根据 [软件源配置](packages/feeds.conf) 构建 Maofan APK，并应用 `packages/patches/` 中的对应补丁。
 
 签名需要在仓库的 **Settings → Secrets and variables → Actions** 中设置 `APK_SIGNING_PRIVATE_KEY`。该私钥必须与[仓库中的 APK 公钥](packages/keys/cudy-tr3600-apk.pem)配对。工作流签名并验证 APK，然后生成并验证软件源索引 `packages.adb`。
 
-构建成功后，从该次运行的 **Artifacts** 下载 `openwrt-<版本>-mediatek-filogic-apks-<运行号>-<尝试次数>`。产物保留 30 天，包含已签名的 APK、公钥 `cudy-tr3600-apk.pem`、软件源索引和 `sha256sums`。解压后运行 `sha256sum -c sha256sums` 核对文件完整性，macOS 可用 `shasum -a 256 -c sha256sums`。
+登录 GitHub，打开 **Build OpenWrt APKs** 的一次成功运行，从 **Artifacts** 下载 `openwrt-<版本>-mediatek-filogic-apks-<运行号>-<尝试次数>`。产物保留 30 天，包含已签名的 APK、公钥 `cudy-tr3600-apk.pem`、软件源索引和 `sha256sums`。解压后运行 `sha256sum -c sha256sums` 核对文件完整性，macOS 可用 `shasum -a 256 -c sha256sums`。 [APK 构建记录](https://github.com/simaek/cudy-tr3600-openwrt/actions/workflows/build-apks.yml)
 
 #### 发布软件源
 
@@ -40,7 +40,7 @@ Cudy 官方 R126 设备树和 UBI 补丁随仓库保存，本地补丁将 R126 �
 2. 在 GitHub 仓库的 **Settings → Secrets and variables → Actions**，把账户 ID 和 Pages 项目名分别设为变量 `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_PAGES_PROJECT_NAME`，把 Token 设为 Secret `CLOUDFLARE_API_TOKEN`。
 3. 在 `main` 运行 **Build OpenWrt APKs**。签名产物上传后，发布任务会检查 SHA-256 和 Pages 的 25 MiB 单文件限制，再部署并回读索引与公钥。项目名未配置时，工作流仍生成可下载的 Artifact。
 
-当前的生产软件源索引为 `https://<Pages 域名>/openwrt-25.12.7/mediatek-filogic/packages.adb`，同一目录下有 APK、公钥 `cudy-tr3600-apk.pem` 和校验清单。导入公钥后，可以把索引 URL 加入路由器的 `/etc/apk/repositories.d/customfeeds.list`，再运行 `apk update`。生产站点每次随部署更新为本次构建的 OpenWrt 版本目录。
+Pages 部署成功后，可在运行摘要中找到实际的索引地址。OpenWrt 25.12.7 的地址格式为 `https://<Pages 域名>/openwrt-25.12.7/mediatek-filogic/packages.adb`，同一目录下有 APK、公钥 `cudy-tr3600-apk.pem` 和校验清单。导入公钥后，可以把索引 URL 加入路由器的 `/etc/apk/repositories.d/customfeeds.list`，再运行 `apk update`。每次部署发布本次构建的 OpenWrt 版本目录。
 
 ### SSH 调试
 
@@ -69,7 +69,7 @@ make -j1 V=s                 # 需要查看详细编译输出时运行
 核对机身标签为 **Cudy TR3600 1.0（v1／R126）**。将电脑用网线接到路由器 LAN 口，备份原有配置，并在整个刷机和重启过程中保持供电。首次安装分两步，从原厂后台刷入 Cudy 中间固件，再从中间系统刷入本项目的完整 OpenWrt。
 
 - **Cudy 中间固件。** 打开 [Cudy TR3600 1.0 官方下载页](https://www.cudy.com/zh-cn/pages/download-center/tr3600-1-0)，找到中间固件开发包 [`Develop_files_for_TR3600.zip`](https://www.cudy.com/cdn/shop/files/Develop_files_for_TR3600.zip?v=4621844316444592836)。解压并阅读包内 `readme.txt`，取出 `Intermediate firmware/cudy_tr3600-v1-sysupgrade_260715.bin`。
-- **本项目完整 OpenWrt。** 在 GitHub 的 **Actions → Build Cudy TR3600 v1** 打开一次成功的运行，下载 **Artifacts** 中的 `tr3600-v1-firmware-<运行号>-<尝试次数>`。在解压目录执行 `sha256sum -c sha256sums`，macOS 可用 `shasum -a 256 -c sha256sums`。刷入闪存的文件是以 `-cudy_tr3600-v1-squashfs-sysupgrade.bin` 结尾的镜像。`initramfs-kernel.bin` 用于内存启动。
+- **本项目完整 OpenWrt。** 登录 GitHub，打开 **Build Cudy TR3600 v1** 的一次成功运行，从 **Artifacts** 下载 `tr3600-v1-firmware-<运行号>-<尝试次数>`。固件产物保留 30 天，过期后可查看其他仍有产物的成功运行。在解压目录执行 `sha256sum -c sha256sums`，macOS 可用 `shasum -a 256 -c sha256sums`。刷入闪存的文件以 `-cudy_tr3600-v1-squashfs-sysupgrade.bin` 结尾。`initramfs-kernel.bin` 用于内存启动。 [固件构建记录](https://github.com/simaek/cudy-tr3600-openwrt/actions/workflows/build.yml)
 
 ### 首次从 Cudy 原厂固件安装
 
@@ -110,24 +110,28 @@ apk add luci-i18n-base-zh-cn \
   luci-i18n-attendedsysupgrade-zh-cn
 ```
 
-### 主题
+### Maofan 主题与仪表盘
 
-按[软件包编译](#软件包编译)一节下载并校验产物，将所选 APK 和[签名公钥](packages/keys/cudy-tr3600-apk.pem)按下方文件名上传到路由器的 `/tmp/`，再登录 SSH 安装。
+按[软件包编译](#软件包编译)一节下载并校验产物。在路由器上准备空目录 `/tmp/tr3600-apks/`，将同一次构建中的 `cudy-tr3600-apk.pem` 和要安装的 APK 上传到该目录，保留文件名中的版本号。通过 SSH 导入公钥。 [仓库公钥](packages/keys/cudy-tr3600-apk.pem)
 
 ```sh
 mkdir -p /etc/apk/keys &&
-  cp /tmp/cudy-tr3600-apk.pem /etc/apk/keys/cudy-tr3600-apk.pem &&
-  chmod 0644 /etc/apk/keys/cudy-tr3600-apk.pem &&
-  # 主题用 `luci-theme-maofan`  
-  apk add /tmp/luci-theme-maofan.apk
-  # 仪表盘用 `luci-app-maofan` 和 `maofan-data`
-  apk add /tmp/maofan-data.apk /tmp/luci-app-maofan.apk
+  cp /tmp/tr3600-apks/cudy-tr3600-apk.pem /etc/apk/keys/cudy-tr3600-apk.pem &&
+  chmod 0644 /etc/apk/keys/cudy-tr3600-apk.pem
 ```
 
-如果安装了主题，执行以下命令启用，再刷新 LuCI。
+安装并启用主题后，刷新 LuCI。
 
 ```sh
-uci set luci.main.mediaurlbase='/luci-static/maofan' && uci commit luci
+apk add /tmp/tr3600-apks/luci-theme-maofan-*.apk &&
+  uci set luci.main.mediaurlbase='/luci-static/maofan' &&
+  uci commit luci
+```
+
+安装仪表盘时，在同一条命令中安装应用和数据包。
+
+```sh
+apk add /tmp/tr3600-apks/luci-app-maofan-*.apk /tmp/tr3600-apks/maofan-data-*.apk
 ```
 
 ### 无线
