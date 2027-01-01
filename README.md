@@ -168,3 +168,14 @@ apk add nikki luci-app-nikki luci-i18n-nikki-zh-cn
 安装完成后刷新 LuCI，在 **服务 → Nikki** 打开配置页面。
 
 ## 鸣谢
+
+- [openwrt/openwrt](https://github.com/openwrt/openwrt/tree/v25.12.7) 提供 OpenWrt 25.12.7 源码、官方构建配置和 Filogic SDK。
+- [Cudy](https://www.cudy.com/zh-cn/pages/download-center/tr3600-1-0) 提供 R126 设备树、UBI 补丁和中间固件。
+- soapmancn 提交了 TR3600 v1 设备支持（[PR #24581](https://github.com/openwrt/openwrt/pull/24581)）及其 25.12 回移（[PR #24596](https://github.com/openwrt/openwrt/pull/24596)）。
+- [hyqhyq3/openwrt-cudy-tr3600](https://github.com/hyqhyq3/openwrt-cudy-tr3600/blob/a9aa917c3a3fe3a2fb88572b77aea4f48a635549/cudy-tr3600-v1-fixes.patch) 提供风扇温控、LED 和无线 MAC 修复。
+- [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan/tree/c9e3261bfbc8ed05192b81d4aec982d86a3dfea9) 提供 Maofan 主题、仪表盘和数据包。
+- [nikkinikki-org/OpenWrt-nikki](https://github.com/nikkinikki-org/OpenWrt-nikki) 提供可选安装的 Nikki 插件和软件源。
+
+## 许可证
+
+本仓库原创部分采用 [MIT 许可证](LICENSE)，版权归 Chris Hsueh。引入的源码、设备树、第三方补丁和软件包，以及固件与 APK 中的第三方组件，遵循各自的上游许可和版权声明。
